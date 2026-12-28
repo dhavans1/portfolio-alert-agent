@@ -28,8 +28,18 @@ The model didn't remember what was asked in previous request as the model doesn'
 
 ## Step 2: tools
 - The model never runs a tool. So what does "tool calling" actually mean?
+The model is exposed only to the tool name, description and tool's input schema. It never gets to see or access the tool function/code itself. The model requests the harness the tool it wants to be executed along with the tool input as per the tool's schema shared with the model. The agent has the tool execution code and executes the tool with the model's provided input. The result or the tool either success or failure is sent back to the model as string along with is_error attribute that indicates if there was an error with the tool call/execution. Importantly, the agent should never raise exception as it will result in the agent code to stop and conversation ends.
+
 - What did you put in each description, and why?
+What the tool does, What are it's inputs and outputs, when to call it. We need to describe in a way that clarifies the model on what the tool is, when and how to invoke. 
+In get_quote, the description mentions that input symbol should be ticker ans not a stock name. Also, mentions that model can refer to SPY for market standing. 
+
 - Why does `run_tool` return errors instead of raising them?
+Raising an error will end the conversation i.e. the agent code exits. Providing the error details as response to the model will help the model to understand the error and fix it for the next tool call.
+
+Why does one broad except belong in run_tool instead of guards inside each tool?
+Exceptions are bubbled up the call stack i.e. if an exception is not caught in a function then python automatically propagates it to it's caller function. It will go on until an exception handling is met or the program exits. run_tool is the parent function that calls all tools, so handling exception here will be smoother way. Also, it catches unknown exceptions as we use parent Exception class of which the majority of the other exceptions are subclasses. And one place to handle all exceptions is the better way. We place the custom tool specific exception inside the tool like we did for get_quote wherein we raise exception if quote is not available for given symbol and along with it we provide the list of symbols we have quotes for.
+
 
 ## Step 3: the loop
 - Draw the messages list after a two-tool, three-turn run. Role of each message?

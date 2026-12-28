@@ -101,18 +101,80 @@ TOOLS = [
         ),
         "input_schema": {"type": "object", "properties": {}, "required": []},
     },
+
     # TODO: get_quote. One required input, `symbol`. The description should tell
     #       the model what comes back, that it takes one symbol per call, and that
     #       SPY can stand in for "the market".
     #
+    {
+        "name": "get_quote",
+        "description": (
+            "Provide the last price (number), previous close price (number) and percentage change between last "
+            "and previous close prices (number; if decimal then includes max 2 decimal points) for given symbol "
+            "input. It can process only one symbol at a time. "
+            "Call the tool separately for each symbol. 'symbol' input is required. symbol denotes the "
+            "ticker of the stock in question, not the stock's name or description; Ex: if the user asks "
+            "'how Apple is doing?' then the symbol to provide to the tool will be AAPL (ticker) and "
+            "not Apple (stock name). symbol 'SPY' can be used for referring to the whole market's standing. "
+            "Use the tool to retrieve information about how a particular stock is currently doing. Also "
+            "when questions about 'how is my Apple stock doing', 'how is the market', 'is my Apple stock up or down' are asked. "
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "symbol": {
+                    "type": "string",
+                    "description": "Ticker symbol of the stock whose last price, previous closing price & percentage change is needed. Ex: AAPL is the ticker/symbol for Apple Inc. stock"
+                }
+            },
+            "required": ["symbol"]
+        }
+    },
+
     # TODO: get_news. Required `symbol`, optional integer `limit`.
     #
     # Ask yourself for each one: if I were the model and saw only this text,
     # would I know when to call it, and what to pass?
+    {
+        "name": "get_news",
+        "description": (
+            "Fetch the news headlines of a provided stock's symbol. Takes one to two inputs. "
+            "'symbol' parameter is mandatory and corresponds to the ticker symbol of "
+            "the stock whose news needs to be retrieved. Ex: NVDA is the symbol for NVIDIA stock. "
+            "'limit' parameter is optional and defines the maximum number of news headlines to retrieve. "
+            "By default, the limit is 3 i.e. it returns maximum of 3 headlines. "
+            "Call this tool when the user asks questions like 'What's the latest on XYZ stock' or "
+            "'Based on the latest news on XYZ stock what might be the impact on the stock'. "
+            "When a stock has sharp/large variations or deviations then first call get_quote tool and "
+            "then call this tool to undestand the reason behind the swing. "
+            "Returns a list of news headlines strings. "
+            "If the response is empty [] then it indicates either there is no news for the given symbol or "
+            "it is an unknown symbol."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "symbol": {
+                    "type": "string",
+                    "description": "Ticker symbol of the stock whose news headlines needs to fetched. Ex: AAPL symbol for retrieving news about Apple Inc. stock"
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum number of news headlines to fetch. By default the limit is 3",
+                    "minimum": 1
+                }
+            },
+            "required": ["symbol"]
+        }
+    }
 ]
 
 # TODO: REGISTRY maps each tool name (a string) to its Python function.
-REGISTRY: dict = {}
+REGISTRY: dict = {
+    "get_positions": get_positions,
+    "get_news": get_news,
+    "get_quote": get_quote
+}
 
 
 def run_tool(name: str, tool_input: dict) -> tuple[str, bool]:
@@ -127,13 +189,31 @@ def run_tool(name: str, tool_input: dict) -> tuple[str, bool]:
       - It must NEVER raise. Think about why before you write it: who reads
         the error message, and what can they do with it?
     """
-    raise NotImplementedError("Step 2: write run_tool")
+
+    # Invalid tool check
+    if name not in REGISTRY:
+        invalid_tool_err_msg = f"InvalidToolError: Requested tool {name} is invalid. Available tools: {list(REGISTRY)}"
+        return ( invalid_tool_err_msg , True )
+
+    is_error = False
+
+    try:
+        # Invoke the tool
+        response = json.dumps(REGISTRY[name](**tool_input))
+    except Exception as error:
+        is_error = True
+        response = f"{type(error).__name__}: {error}"
+    
+    return (response, is_error)
 
 
 if __name__ == "__main__":
     # Try your tools directly, with no model involved.
     print(run_tool("get_positions", {}))
     print(run_tool("get_quote", {"symbol": "nvda"}))
+    print(run_tool("get_quote", {"symbol": None}))
     print(run_tool("get_quote", {"symbol": "TSLA"}))
     print(run_tool("get_quote", {}))
     print(run_tool("get_weather", {"city": "Pittsburgh"}))
+    print(run_tool("get_news", {"symbol": None}))
+
