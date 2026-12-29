@@ -43,9 +43,128 @@ Exceptions are bubbled up the call stack i.e. if an exception is not caught in a
 
 ## Step 3: the loop
 - Draw the messages list after a two-tool, three-turn run. Role of each message?
+messages = [
+  {
+    "role": "user",
+    content: "How is NVDA doing?"
+  },
+  {
+    "role": "assistant",
+    content: [
+      {
+        "type": "tool_use",
+        "name": "get_quote",
+        "input": {symbol: "NVDA"},
+        "id": 112233
+      },
+      {
+        "type": "tool_use",
+        "name": "get_news",
+        "input": {symbol: "NVDA", limit: 2},
+        "id": 223344
+      }
+    ]
+  },
+  {
+    "role": "user",
+    content: [
+      {
+        "type": "tool_result",
+        "content": {
+          "symbol": "NVDA"
+          "last": 131.60, 
+          "prev_close": 124.30,
+          change_pct: 5.87
+        },
+        "tool_use_id": 112233
+      },
+      {
+        "type": "tool_result",
+        "content": [
+          "Chipmakers rally after strong data-center demand outlook",
+          "Analysts raise price targets ahead of next earnings",
+        ],
+        "tool_use_id": 223344
+      }
+    ]
+  },
+  {
+    "role": "assistant",
+    content: [
+      {
+        "type": "tool_use",
+        "name": "get_quote",
+        "input": {symbol: "SPY"},
+        "id": 552233
+      },
+      {
+        "type": "tool_use",
+        "name": "get_news",
+        "input": {symbol: "SPY", limit: 1},
+        "id": 553344
+      }
+    ]
+  },
+  {
+    "role": "user",
+    content: [
+      {
+        "type": "tool_result",
+        "content": {
+          "symbol": "SPY"
+          "last": 598.10, 
+          "prev_close": 600.40,
+          "change_pct": -0.38
+        },
+        "tool_use_id": 552233
+      },
+      {
+        "type": "tool_result",
+        "content": [],
+        "tool_use_id": 553344
+      }
+    ]
+  },
+  {
+    "role": "assistant",
+    content: [
+      {
+        "type": "text",
+        "text": "NVDA is doing good. It is up by 5.87% compared to prev close even with today's slightly unsteady market!"
+      }
+    ]
+  }
+]
+
+Role of each message:
+1. user: Sends a question about how NVDA is doing
+2. assistant: Asks for tool usage to get quote and news for NVDA
+3. user: Harness(run_tool) sends the tool results as user - NVDA stats and news
+4. assistant: Asks for tool usage to get quote and news for SPY to refer the market change
+5. user: Harness(run_tool) sends tool results as user - SPY stats and empty news as it's unavailable
+6. assistant: Answers back with NVDA is up by 5% and doing well
+
 - Why must every `tool_result` carry a `tool_use_id`?
+tool_use_id is the unique identifier for the particular tool request. When the tool result is sent to the assistant, this tool_use_id is sent along to indicate the tool result belong to the particular tool request.
+
 - Why do parallel tool results go back in one message, not one each?
+The tool results are sent as part of a single user turn. Sending each tool result separately will create the issue with the turn order - user -> assistant -> user -> assistant.
+Also, the assistant would not have complete information it requested if the results are sent one after another.
+
 - How does your loop know it's finished?
+A couple of stopping points for the loop to exit:
+1. max_turns limit is reached. The loop has executed nax_turns times
+2. any stop_reason other than tool_use (as tool_use is the only reason to continue the loop)
+
+- Sample run of agent.py
+python agent.py "How is NVDA doing?"
+
+assistant> NVDA is up about 5.87%. It's at $131.60, and the previous close was $124.30.
+
+The news points to two likely reasons:
+- Chipmakers rallied after a strong data-center demand outlook.
+- Analysts raised their price targets ahead of the next earnings report.
+   [end_turn · 3 turn(s) · 4410 in / 230 out tokens]
 
 ## Step 4: guard rails
 - Why `max_turns`? What could happen without it?

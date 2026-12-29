@@ -16,7 +16,7 @@ import os
 import sys
 from dataclasses import dataclass
 
-import anthropic
+from anthropic import Anthropic
 
 from tools import TOOLS, run_tool
 
@@ -26,6 +26,7 @@ load_dotenv() # Load Anthropic API Key from .env file
 
 MODEL = os.environ.get("AGENT_MODEL", "claude-sonnet-5-5")
 MAX_TURNS = int(os.environ.get("AGENT_MAX_TURNS", "8"))
+MAX_TOKENS = 1024
 
 SYSTEM_PROMPT = (
     "You are a read-only portfolio assistant. Answer questions about the user's "
@@ -42,7 +43,6 @@ class AgentResult:
     turns: int         # how many model calls it took
     input_tokens: int = 0    # summed across all turns
     output_tokens: int = 0   # summed across all turns
-
 
 # ===================================================================
 # YOUR CODE STARTS HERE
@@ -81,8 +81,99 @@ def run_agent(prompt, messages=None, client=None, max_turns=MAX_TURNS, verbose=T
     Before writing code: draw the loop on paper. What goes into messages, in
     what order, with which role, on each turn?
     """
-    raise NotImplementedError("Step 3: write the loop")
+    
+    # deine variables
+    result = AgentResult(
+        answer = "",
+        stop_reason = "",
+        turns = 0,
+        input_tokens = 0,
+        output_tokens = 0
+    )
+    turn = 0
+    prompt_message = {
+        "role": 'user',
+        "content": prompt
+    }
 
+    # Initiate anthropic client if not initiated
+    if client is None:
+        client = Anthropic(
+            api_key=os.environ.get("ANTHROPIC_API_KEY")
+        )
+
+    # messages doesn't exists append the prompt, else create new message with prompt
+    if messages is None:
+        messages: list = [prompt_message]
+    else:
+        messages.append(prompt_message)
+
+    # Start the loop with max_turns limit
+    while turn < max_turns:
+        # Invoke the model with user prompt to get it's first response which includes the stop_reason.
+        model_res = client.messages.create(
+            model=MODEL,
+            max_tokens=MAX_TOKENS,
+            system=SYSTEM_PROMPT,
+            messages=messages,
+            tools=TOOLS,
+        )
+
+        # append assistant response to messages
+        messages.append({
+            "role": "assistant",
+            "content": model_res.content
+        })
+
+        # Set stats
+        result.stop_reason = model_res.stop_reason
+        result.turns = turn + 1
+        result.input_tokens += model_res.usage.input_tokens
+        result.output_tokens += model_res.usage.output_tokens
+
+        # stop_reason - tool_use -> continue
+        if model_res.stop_reason == "tool_use":
+            tool_results: list = []
+            # Retrieve the tool_use object and invoke each tool with run_tool
+            for block in model_res.content:
+                if block.type == "tool_use":
+                    # Invoke run_tool with model's tool input
+                    (response, is_error) = run_tool(block.name, block.input)
+                    # Append each tool result and it's corresponding tool_use_id
+                    tool_results.append({
+                        "type": "tool_result",
+                        "tool_use_id": block.id,
+                        "content": response,
+                        "is_error": is_error
+                    })
+            # Append the tool result to messages as a new object with role 'user'
+            messages.append({
+                "role": "user",
+                "content": tool_results
+            })
+        # stop_reason - end_turn -> exit
+        elif model_res.stop_reason == "end_turn":
+            # set the result answer - model_res.content[i].type == text
+            for block in model_res.content:
+                if block.type == "text":
+                    result.answer += block.text
+            break
+        # stop_reason - all others -> exit with a custom answer
+        else:
+            result.answer = "Unexpected stoppage. Please retry. "
+            if model_res.stop_details is not None:
+                result.answer += model_res.stop_details.model_dump_json()
+            break
+
+        # increment turn
+        turn += 1
+
+    # Check if the loop exit is due to max turns reached
+    if turn == MAX_TURNS and result.stop_reason != "end_turn":
+        result.answer = 'Max turns limit reached. Retry.'
+
+    # Return the result
+    return result
 
 # ===================================================================
 # Command line (given)
