@@ -168,8 +168,36 @@ The news points to two likely reasons:
 
 ## Step 4: guard rails
 - Why `max_turns`? What could happen without it?
+max_turns sets the maximum iterations or calls to model. This sets a threshold to stop infinite tool calling when a tool is broken and doesn't provide any error information or when the model keeps requesting tools. This alse prevents over usage of model resources. when turns reach max_turns, the agent loop exits and informs that max turns reached (stop reason)
+
 - Why roll history back on a failure instead of keeping what's there?
+A failure indicates an incomplete result sometimes incomplete tool results for previously requested tool. So, keeping the whole history would fail the next prompt as the API will be looking for the tool result that's not present. Reverting to how the messages was before ensures that it starts clean.
+
 - What does your log let you see that the final answer doesn't?
+Turn details and tool call details. Number of turns taken, input and output tokens, tools called and with the inputs and results. It helps undestand what decisions were made to reach the solution or what resulted in the failure.
+
+- chat mode sample:
+python agent.py how is AAPL doing?
+zsh: no matches found: doing?
+((.venv) ) dhavan.shekarappa@Dhavans-MacBook-Pro phase0-agent-loop % python agent.py                   
+Chat mode (claude-sonnet-5-5). History is kept between questions. Type 'quit' to exit.
+
+you> how is nvda doing?
+turn number: 1  stop_reason: tool_use   tokens 1359 in / 53 out
+tool name: get_quote    input: {'symbol': 'NVDA'}       clipped result: {"symbol": "NVDA", "last": 131.6, "prev_close": 124.3, "chan
+turn number: 2  stop_reason: tool_use   tokens 1459 in / 85 out
+tool name: get_news     input: {'symbol': 'NVDA'}       clipped result: ["Chipmakers rally after strong data-center demand outlook",
+turn number: 3  stop_reason: end_turn   tokens 1590 in / 103 out
+
+assistant> NVDA is up today. It last traded at $131.60, compared with a previous close of $124.30, a gain of 5.87%.
+
+The news points to two likely reasons:
+- Chipmakers rallied after a strong outlook for data-center demand.
+- Analysts raised their price targets ahead of the next earnings report.
+   [end_turn · 3 turn(s) · 4408 in / 241 out tokens]
+   history: 6 messages
+
+you>
 
 ## Step 5: exercises
 For each: what happened, why, and what you'd change in a real product.

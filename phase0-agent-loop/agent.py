@@ -14,6 +14,7 @@ Run:   python agent.py "How is my portfolio doing today compared with the market
 """
 import os
 import sys
+import copy # for deep copying initial messages list/history
 from dataclasses import dataclass
 
 from anthropic import Anthropic
@@ -82,7 +83,7 @@ def run_agent(prompt, messages=None, client=None, max_turns=MAX_TURNS, verbose=T
     what order, with which role, on each turn?
     """
     
-    # deine variables
+    # define variables
     result = AgentResult(
         answer = "",
         stop_reason = "",
@@ -95,6 +96,7 @@ def run_agent(prompt, messages=None, client=None, max_turns=MAX_TURNS, verbose=T
         "role": 'user',
         "content": prompt
     }
+    initial_messages = []
 
     # Initiate anthropic client if not initiated
     if client is None:
@@ -106,18 +108,27 @@ def run_agent(prompt, messages=None, client=None, max_turns=MAX_TURNS, verbose=T
     if messages is None:
         messages: list = [prompt_message]
     else:
+        initial_messages = copy.deepcopy(messages) # copy to revert back if API raises exception
         messages.append(prompt_message)
 
     # Start the loop with max_turns limit
     while turn < max_turns:
-        # Invoke the model with user prompt to get it's first response which includes the stop_reason.
-        model_res = client.messages.create(
-            model=MODEL,
-            max_tokens=MAX_TOKENS,
-            system=SYSTEM_PROMPT,
-            messages=messages,
-            tools=TOOLS,
-        )
+        try:
+            # Invoke the model with user prompt to get it's first response which includes the stop_reason.
+            model_res = client.messages.create(
+                model=MODEL,
+                max_tokens=MAX_TOKENS,
+                system=SYSTEM_PROMPT,
+                messages=messages,
+                tools=TOOLS,
+            ) 
+        except Exception:
+            messages[:] = copy.deepcopy(initial_messages) # reset the messages back to how it was before the prompt
+            raise # raise the same exception so that it can propogate
+
+        # log turn details
+        if verbose:
+            print(f"turn number: {turn + 1}\tstop_reason: {model_res.stop_reason}\ttokens {model_res.usage.input_tokens} in / {model_res.usage.output_tokens} out")
 
         # append assistant response to messages
         messages.append({
@@ -146,6 +157,9 @@ def run_agent(prompt, messages=None, client=None, max_turns=MAX_TURNS, verbose=T
                         "content": response,
                         "is_error": is_error
                     })
+                    # log tool call details
+                    if verbose:
+                        print(f"tool name: {block.name}\tinput: {block.input}\tclipped result: {response[:60]}")
             # Append the tool result to messages as a new object with role 'user'
             messages.append({
                 "role": "user",
@@ -169,8 +183,10 @@ def run_agent(prompt, messages=None, client=None, max_turns=MAX_TURNS, verbose=T
         turn += 1
 
     # Check if the loop exit is due to max turns reached
-    if turn == MAX_TURNS and result.stop_reason != "end_turn":
+    if turn == max_turns and result.stop_reason != "end_turn":
         result.answer = 'Max turns limit reached. Retry.'
+        result.stop_reason = 'max_turns' # set the custom max_turns stop reason
+        messages[:] = copy.deepcopy(initial_messages) # reset the messages back to how it was before the prompt
 
     # Return the result
     return result
