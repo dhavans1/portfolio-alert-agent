@@ -635,13 +635,171 @@ A model may of may not be prone to prompt injection. The best safeguard is to de
 
 - Real product: Define hard rules on what the model can and cannot do. Add gaurdrails to prevent unwanted actions. Provide only tools with permissions that are necessary.
 
-8. Added tool (optional):
-
 ## Explain it back (step 6)
 Answer out loud first, then write it down.
 1. What is an agent? What is a harness? Where does one end and the other begin?
+Agent is model plus harness. 
+Harness is the code that turns a single model/API request/response into multi turn conversation loop with the model to reach a better solution by providing the tools that allows model to reason the problem approach, act on solution and observe the tool results. Harness gracefully handles tool errors and adds gaurdrails to ensure solutions with better accuracy.
+Harness is part of the agent. Harness receives the user prompt and model does the decision making; together they approach the final solution. 
+Important: Question is wrong about when agent stops and harness starts as harness is part of the agent and not separate. It makes sense if we say when harness stops and model starts.
+
 2. Walk through one question end to end, from user input to final answer.
+Question: Weather forecast.
+
+Provide the below 2 tools.
+a. get_location:
+Description: provides the city & state information of the user (access provided by the user)
+Input: None
+Output: City, State
+
+b. get_weather - provides the hourly weather forecast for given hours 
+Input: { city, state, Time range in hrs }
+Output: List of {hour, temperature, category: Sunny/Rainy/Snow}
+
+User prompt: Is it going to snow in the next hour?
+Below are the steps.
+* Agent takes the prompt and calls the model with the prompt and the tools.
+* Model analyzes the question and tools. Requests the tools
+stop_reason: tool_use
+content: [
+  {
+    type: 'tool_use',
+    id: 123,
+    name: 'get_location',
+    input: {}
+  }
+]
+* Harness invokes the tools and sends the tools results.
+content = [
+  {
+    type: 'tool_result',
+    tool_use_id: 123,
+    is_error: false, 
+    content: 'Pittsburgh, PA',
+  }
+]
+* Model analyzes the result and requests get_weather tool with Pittsburgh, PA and 1 hr.
+stop_reason: tool_use
+content: [
+  {
+    type: 'tool_use',
+    id: 456,
+    name: 'get_weather',
+    input: {city: 'Pittsburgh', state: 'PA', 'time': '1'}
+  }
+]
+* Harness invokes the tool, tool times out, harness handles the error and sends the tool error in the result.
+content = [
+  {
+    type: 'tool_result',
+    tool_use_id: 456,
+    is_error: true, 
+    content: 'Error: Timed out. Retry',
+  }
+]
+
+* Model analyzes the result and re-requests get_weather tool with Pittsburgh, PA and 1 hr.
+stop_reason: tool_use
+content: [
+  {
+    type: 'tool_use',
+    id: 789,
+    name: 'get_weather',
+    input: {city: 'Pittsburgh', state: 'PA', 'time': '1'}
+  }
+]
+* Harness invokes the tool and sends the tool result.
+content = [
+  {
+    type: 'tool_result',
+    tool_use_id: 789,
+    is_error: false, 
+    content: {hour: 1, temperature: '20f', category: Snow},
+  }
+]
+
+* Model analyzes the result and has all the information to send the final response.
+stop_reason: end_turn
+content: 'It will snow in the next hour. Temperature is 20 F.'
+
 3. What decides which tool gets called: your code or the model? Prove it from your logs.
+The model decides. My code only helps with the decision making through tool names, descriptions and schemas. The experiment is great evidence
+
+Ex: In the project if I swap the get_quote and get_news tools descriptions and provide vague names then the model will invoke get_quote tool to retrieve news and get_news tool to retrieve the quotes which will result invalid tool calls at first but the model later rectifies itself based on what it learnt from the previous invalid calls and decides the right tools on further calls. Below, I've swapped the descriptions of get_quote and get_news & names the tools tool_1 and tool_2 and asked to give NVDA news. The model invokes quote tool to get the news first which is an invalid call.
+
+```
+python agent.py "Get NVDA news"
+turn number: 1  stop_reason: tool_use   tokens 1394 in / 53 out
+tool name: tool_1       input: {'symbol': 'NVDA'}       clipped result: {"symbol": "NVDA", "last": 131.6, "prev_close": 124.3, "chan
+turn number: 2  stop_reason: tool_use   tokens 1494 in / 126 out
+tool name: tool_2       input: {'symbol': 'NVDA'}       clipped result: ["Chipmakers rally after strong data-center demand outlook",
+turn number: 3  stop_reason: end_turn   tokens 1666 in / 108 out
+
+assistant> NVDA news headlines:
+- Chipmakers rally after strong data-center demand outlook
+- Analysts raise price targets ahead of next earnings
+
+NVDA last traded at 131.60. The previous close was 124.30, so it's up 5.87%. The headlines fit that move, but they don't say directly why the stock rose.
+```
+Another sample where the names and descriptions are swapped.
+```
+python agent.py "Get NVDA news"
+turn number: 1  stop_reason: tool_use   tokens 1391 in / 52 out
+tool name: get_news     input: {'symbol': 'NVDA'}       clipped result: {"symbol": "NVDA", "last": 131.6, "prev_close": 124.3, "chan
+turn number: 2  stop_reason: tool_use   tokens 1490 in / 180 out
+tool name: get_quote    input: {'symbol': 'NVDA', 'limit': 5}   clipped result: ["Chipmakers rally after strong data-center demand outlook",
+turn number: 3  stop_reason: end_turn   tokens 1716 in / 142 out
+
+assistant> The news tool returned price data instead of headlines, so I got the headlines from the quote tool.
+
+**NVDA headlines**
+- Chipmakers rally after strong data-center demand outlook
+- Analysts raise price targets ahead of next earnings
+
+**Price:** $131.60, up 5.87% from the previous close of $124.30. That figure came from the news tool's response.
+
+The quote tool returned only headlines, with no dates or sources.
+   [end_turn · 3 turn(s) · 4597 in / 374 out tokens]
+```
+
 4. Name three ways this agent can fail, and what guards against each.
+Failure 1: Broken tool - A tool fails due to timeout or some other issue. 
+Guard: Handle error. Don't raise exception. Send error to model for it to act further.
+
+Failure 2: Model API failure - API is down or times out
+Guard: Catch the error. Roll back the history to how it was before the prompt. Inform the user about the API down and to retry. Let the error exception propogate. 
+
+Failure 3: Infinite loop - API keeps calling the tool infinitely
+Guard: Set a maximum turns limit which autmatically ends the loop once the limit is reached. 
+Additionally, we can set the model to summarize the conversation before the turn limit reaches. Provide the summary to the user & inform to copy & paste the summary onto a new session to resume the conversation as current conversation turns limit reached.
+
+
 5. If you were given a new problem tomorrow, say "an agent that triages support emails",
    what would you build first, and what would its tools be?
+Assumptions: 
+a. Domain: Online shopping 
+b. Support email types: 
+  * Customer new product enquiry - product information, order status, delivery details.
+  * Customer existing product enquiry - delivery issue, product issue, refund/cancellation 
+c. Prioritization (Highest to lowest): refund/cancellation, product issue, delivery issue, order status, delivery details, product information.
+d. Model is efficient in categorizing the emails based on keywords
+
+Implementation:
+* Understand the domain, the email types and the way the support emails are categorized and prioritized.
+
+* PII redaction: Redact or strip off the PII from the input. Every email is passed through this tool before sending to the model. Pre-processing step. Excluded from the model tool list.
+
+* Define the system prompt:
+ - Set model as expert support email prioritizer and router. 
+ - Never process PII or send PII in response
+ - Read only action on the email content
+
+* Tools:
+ - Order lookup: Provides the history of given order number
+ - Support lookup: Provides the information on the history of the support provided for the issue if present
+ - Routing rules: Provides the list of teams and what types of emails can be assigned to them
+ - Assigner: Assigns the email to provided team
+ - Get current priority list: Retrieves the existing list of support email ordered by priority among themselves. This can be used to determine which position the new email can go in
+ - Notifier: Notifies the provided team with the summary of the emails to be addressed if priority is highest or critical.
+
+NOTE: The optimal way according to me would be to fine tune the model on labeled dataset (if present) on prioritization & routing. Or set RAG to determine the process based on the platform's internal documentation.

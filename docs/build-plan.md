@@ -143,7 +143,7 @@ Originally about 14 weeks at 8–10 hours a week (roughly 125 hours), finishing 
 
 ## Status
 
-- [ ] Phase 0: hand-written agent loop (in progress, started Nov 27; Step 1 done, loop prototyped in TypeScript Dec 26; Python steps 2–4 left)
+- [x] Phase 0: hand-written agent loop (started Nov 27, finished Jan 1; steps 1–6 done, 30 tests passing, exercises 1–7 in LEARNINGS.md)
 - [ ] Phase 1: IBKR connection and snapshots
 - [ ] Phase 2: rule-based alert engine
 - [ ] Phase 3: MCP server
@@ -153,4 +153,4 @@ Originally about 14 weeks at 8–10 hours a week (roughly 125 hours), finishing 
 
 ## Next step
 
-Phase 0, step 2: finish `tools.py` and pass `pytest test_step2_tools.py -q`.
+Phase 1, step 1: open the paper account and run IB Gateway in Docker with "Read-Only API" on, then make a first connection with `ib_async`. 
